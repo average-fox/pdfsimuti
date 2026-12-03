@@ -100,44 +100,51 @@ def designate_saving_filePath(target: str) -> str:
     warned = False
     overwrite = False
 
-    while Path(savePath):
-        match Path(savePath):
+    try:
+        while Path(savePath):
+            match Path(savePath):
 
-            # if the user gives a filename like filename<>.pdf then it is an automatic False according to return_confirm()
-            case subject if (not subject.resolve().is_relative_to("/home")) and OPER_SYS == "linux" and not warned:
-                print("\n[red]WARNING[/red]. Selected output filepath not from /home (Possibly a Linux Root FHS). \nAbort immediately if you don't know what you're doing.")
-                warned = return_confirm(caution=True, default=True)
-                if not warned: 
-                    savePath = Path(typer.prompt("Enter output filepath again: "))
+                # if the user gives a filename like filename<>.pdf then it is an automatic False according to return_confirm()
+                case subject if (not subject.resolve().is_relative_to("/home")) and OPER_SYS == "linux" and not warned:
+                    print("\n[red]WARNING[/red]. Selected output filepath not from /home (Possibly a Linux Root FHS). \nAbort immediately if you don't know what you're doing.")
+                    warned = return_confirm(caution=True, default=True)
+                    if not warned: 
+                        savePath = Path(typer.prompt("Enter output filepath again"))
 
-            case subject if subject.is_dir():
-                print("\n[yellow]INVALID[/yellow] Given value is a path. Include filename as well.")
-                savePath = Path(typer.prompt("Enter output filepath again: "))
+                case subject if subject.is_dir():
+                    print("\n[yellow]INVALID[/yellow] Given value is a path. Include filename as well.")
+                    savePath = Path(typer.prompt("Enter output filepath again"))
 
-            case subject if subject.suffix != ".pdf" or str(savePath) == "pdf":
-                savePath = Path(str(savePath) + ".pdf")
-                continue
+                case subject if subject.suffix != ".pdf" or str(savePath) == "pdf":
+                    savePath = Path(str(savePath) + ".pdf")
+                    continue
 
-            case subject if reserved_filenaming_charCheck(str(subject.name)):
-                print("\n[yellow]INVALID[/yellow] Specfied output file has forbidden Windows NTFS characters.")
-                print("[yellow]ADVICE[/yellow] Change your filename to make it cross platform compatible.")
-                if return_confirm("Change your filename?", caution=True):
-                    subject = subject.with_name(typer.prompt("Enter new filename only: "))
+                case subject if reserved_filenaming_charCheck(str(subject.name)):
+                    print("\n[yellow]INVALID[/yellow] Specified output file has forbidden Windows NTFS characters.")
+                    print("Current filename: " + subject.name)
+                    print("Please change it.") 
+                    savePath = subject.with_name(typer.prompt("Enter new filename only"))
 
-            case subject if subject.exists() and not overwrite:
-                print("\n[red]Error![/red] Specified output filepath already exists.")
-                if not return_confirm("Do you wish to overwrite this file? (Default: Y)"):    
-                    print("\nFilename cannot be same if overwrite isn't allowed")
-                    savePath = Path(typer.prompt("Enter new output path or filename again: "))
-                else: overwrite = True
+                case subject if subject.exists() and not overwrite:
+                    print("\n[red]Error![/red] Specified output filepath already exists.")
+                    if not return_confirm("Do you wish to overwrite this file? (Default: Y)"):    
+                        print("\nFilename cannot be same if overwrite isn't allowed")
+                        savePath = Path(typer.prompt("Enter new output path or filename again"))
+                    else: overwrite = True
 
-            case subject if not (parent := subject.parent).exists() and not folder_creation:
-                print(f"\n[red]Error![/red] File directory doesn't exist: [purple]{parent}[/purple]")
-                folder_creation = return_confirm("Create new directory?")
-                if not folder_creation:
-                    savePath = Path(typer.prompt("Enter new output path or filename again: "))
-            case _:
-                break
+                case subject if not (parent := subject.parent).exists() and not folder_creation:
+                    print(f"\n[red]Error![/red] File directory doesn't exist: [purple]{parent}[/purple]")
+                    folder_creation = return_confirm("Create new directory?")
+                    if not folder_creation:
+                        savePath = Path(typer.prompt("Enter new output path or filename again"))
+                case _:
+                    break
+ 
+    except Exception as e:  
+        raise PrettyErrorDisplay(f"""
+            Program failed to run.
+            Error message: {e}
+            Error type: {e.__class__.__name__}""")
 
     return str(savePath)
 
@@ -249,15 +256,13 @@ def merge_runtime(filesDict, output:str, preserveFiles:bool, sort:str):
     except ValueError as e:
         raise PrettyErrorDisplay(f"""
         Fatal. PyMuPDF unable to read data.
-        Exception: {e}
-        """)
+        Exception: {e}""")
     
     except Exception as e:  
         raise PrettyErrorDisplay(f"""
             Program failed to run.
             Error message: {e}
-            Error type: {e.__class__.__name__}
-        """)
+            Error type: {e.__class__.__name__}""")
 
     # at this point, merge is sucessful
     # display successful merge details
