@@ -93,7 +93,7 @@ def reserved_filenaming_charCheck(filename:str) -> bool:
     return False
 
 
-def designate_saving_filePath(target: str) -> str: 
+def designate_saving_filePath(target: str) -> tuple[Path, bool]: 
 
     savePath = Path(DEFAULT_OUTPUT) if target == "" else Path(target)
     folder_creation = False
@@ -108,38 +108,38 @@ def designate_saving_filePath(target: str) -> str:
                 print("\n[red]WARNING[/red]. Selected output filepath not from /home (Possibly a Linux Root FHS). \nAbort immediately if you don't know what you're doing.")
                 warned = return_confirm(caution=True, default=True)
                 if not warned: 
-                    savePath = Path(typer.prompt("Enter output filepath again: "))
+                    savePath = Path(typer.prompt("Enter output filepath again"))
 
             case subject if subject.is_dir():
                 print("\n[yellow]INVALID[/yellow] Given value is a path. Include filename as well.")
-                savePath = Path(typer.prompt("Enter output filepath again: "))
+                savePath = Path(typer.prompt("Enter output filepath again"))
 
             case subject if subject.suffix != ".pdf" or str(savePath) == "pdf":
                 savePath = Path(str(savePath) + ".pdf")
                 continue
 
             case subject if reserved_filenaming_charCheck(str(subject.name)):
-                print("\n[yellow]INVALID[/yellow] Specfied output file has forbidden Windows NTFS characters.")
-                print("[yellow]ADVICE[/yellow] Change your filename to make it cross platform compatible.")
-                if return_confirm("Change your filename?", caution=True):
-                    subject = subject.with_name(typer.prompt("Enter new filename only: "))
+                print("\n[yellow]INVALID[/yellow] Specified output file has forbidden Windows NTFS characters.")
+                print("Current filename: " + subject.name)
+                print("Please change it.") 
+                savePath = Path(subject.with_name(typer.prompt("Enter new filename only")))
 
             case subject if subject.exists() and not overwrite:
                 print("\n[red]Error![/red] Specified output filepath already exists.")
                 if not return_confirm("Do you wish to overwrite this file? (Default: Y)"):    
                     print("\nFilename cannot be same if overwrite isn't allowed")
-                    savePath = Path(typer.prompt("Enter new output path or filename again: "))
+                    savePath = Path(typer.prompt("Enter new output path or filename again"))
                 else: overwrite = True
 
             case subject if not (parent := subject.parent).exists() and not folder_creation:
                 print(f"\n[red]Error![/red] File directory doesn't exist: [purple]{parent}[/purple]")
                 folder_creation = return_confirm("Create new directory?")
                 if not folder_creation:
-                    savePath = Path(typer.prompt("Enter new output path or filename again: "))
+                    savePath = Path(typer.prompt("Enter new output path or filename again"))
             case _:
                 break
 
-    return str(savePath)
+    return savePath, overwrite
 
 
 def return_merge_success_display(outputPath:Path) -> RenderableType:
@@ -202,66 +202,63 @@ def generate_merged_pdf(itemsDict:dict, outputFile:str, preserveFiles=True):
 
 def merge_runtime(filesDict, output:str, preserveFiles:bool, sort:str):
 
-    output = designate_saving_filePath(output)
-    output_dir = Path(output).parent
-    create_directory = False
-    APPROVED = False
-
-     # display overview to the user
-    console.print(Panel(display_merge_overview(filesDict, Path(output), preserveFiles, sort), border_style="blue", expand=False))
-    
-    if not preserveFiles:
-        print("[yellow]CAUTION![/yellow] [code]--no-preserve[/code] flag present! Files will be deleted after successful merge!")
-        if not return_confirm("Proceed?"):
-            exit_program()
-
-    if not check_pure_dict(filesDict):
-        print("[yellow]CAUTION![/yellow] Not all files are clear for merging. They will get excluded. Continue?")
-        APPROVED = True
-        if not return_confirm("Proceed?"):
-            exit_program()
-
-
-    if not APPROVED: 
-        if not return_confirm("Merge with selected documents?", default=False): exit_program()
-
-    if not os.path.isdir(output_dir): 
-        try: 
-            os.makedirs(output_dir)
-            create_directory = True
-        except PermissionError:
-            raise PrettyErrorDisplay(f"Program failed. Unable to create directory: {output_dir}")
-    
-    # purify dict of rejected items
-    validated_dict = {key:value for key, value in filesDict.items() if value['valid'] == True or value['valid'] == None}
-
     try:
-        generate_merged_pdf(validated_dict, output, preserveFiles)
+        validatedOutput:Path
+        overwrite:bool
+        validatedOutput, overwrite = designate_saving_filePath(output)
+        outputDir = validatedOutput.parent
+        create_directory = False
+
+        # in case of overwriting;
+        if overwrite: del filesDict[validatedOutput.resolve()] 
+        # display overview to the user
+        console.print(Panel(display_merge_overview(filesDict, validatedOutput, preserveFiles, sort), border_style="blue", expand=False))
+        
+        if not preserveFiles:
+            print("[yellow]CAUTION![/yellow] [code]--no-preserve[/code] flag present! Files will be deleted after successful merge!")
+            if not return_confirm("Proceed?"):
+                exit_program()
+
+        if not check_pure_dict(filesDict):
+            print("[yellow]CAUTION![/yellow] Not all files are clear for merging. They will get excluded. Continue?")
+        else:
+            print("Merge with selected documents?")
+        
+        if not return_confirm("Proceed?"):
+                exit_program()
+
+        if not os.path.isdir(outputDir): 
+            try: 
+                os.makedirs(outputDir)
+                create_directory = True
+            except PermissionError:
+                raise PrettyErrorDisplay(f"Program failed. Unable to create directory: {outputDir}")
+        
+        # purify dict of rejected items
+        validated_dict = {key:value for key, value in filesDict.items() if value['valid'] == True or value['valid'] == None}
+
+        generate_merged_pdf(validated_dict, str(validatedOutput), preserveFiles)
+
 
     except KeyboardInterrupt:
         log.error("Runtime aborted.")
         if create_directory:
             log.debug("Removing created directory...")
-            os.rmdir(output_dir)
+            os.rmdir(outputDir)
             log.debug("Removed")
         exit_program("Program interrupted and exited.")
 
-    except ValueError as e:
-        raise PrettyErrorDisplay(f"""
-        Fatal. PyMuPDF unable to read data.
-        Exception: {e}
-        """)
-    
-    except Exception as e:  
-        raise PrettyErrorDisplay(f"""
+    except Exception as e:
+        if type(e).__name__ == "Abort": # wrote this to suppress a weird traceback anomaly
+            exit_program("\nProgram Aborted")
+        else: raise PrettyErrorDisplay(f"""
             Program failed to run.
             Error message: {e}
-            Error type: {e.__class__.__name__}
-        """)
+            Error type: {e.__class__.__name__}""")
 
     # at this point, merge is sucessful
     # display successful merge details
-    console.print(Panel(return_merge_success_display(Path(output)), subtitle="MERGE COMPLETED", border_style="green", expand=False))
+    console.print(Panel(return_merge_success_display(validatedOutput), subtitle="MERGE COMPLETED", border_style="green", expand=False))
 
 
 
@@ -292,9 +289,6 @@ def merge(
     preserve: Annotated[bool, typer.Option("--preserve/--no-preserve", "-p/-np", help="Preserve the files after merging..", rich_help_panel="Options")] = True,
     output: Annotated[str, typer.Option("--output", "-o", help="Save output file name. Accepted formats like folder/file.pdf or file.pdf", rich_help_panel="Options")]=DEFAULT_OUTPUT):
 
-
-    command_exception = ["--source" , "-s", "--exclude", "-e", "--preserve", "--no-preserve", "-p", "-np", "--exclude-source", "-es", "--sort"]
-
     # more testing required
 
     # in case someone pass --source or --exclude as --output
@@ -305,6 +299,7 @@ def merge(
         raise PrettyErrorDisplay("No filepaths were added to merge.py or with --source")
 
     from pdfsimuti.main import return_pymupdf_moduleSpec
+
     if not return_pymupdf_moduleSpec:
         raise PrettyErrorDisplay("Unable to proceed. PyMuPDF is not found on your machine.")
 
